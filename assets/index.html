@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>四六级阅读 · 双语点词</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="site-head">
+  <div class="wrap top">
+    <button class="brand-btn" id="catalog-toggle" type="button" aria-expanded="false" aria-controls="sidebar">
+      <span class="brand-mark" id="brand-level">CET-6</span>
+      <span class="brand-text">
+        <strong id="header-paper">四六级阅读</strong>
+        <small id="header-sub">点击切换套卷 ▾</small>
+      </span>
+    </button>
+    <div class="utility">
+      <button class="btn icon-btn" id="open-saved" type="button" aria-label="生词本">生词本 <span class="badge" id="saved-count">0</span></button>
+      <button class="btn icon-btn" id="open-settings" type="button" aria-label="阅读设置">设置</button>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+
+<main class="wrap workspace">
+  <aside class="sidebar" id="sidebar" aria-label="套卷目录">
+    <div class="sidebar-head">
+      <div>
+        <h2 id="sidebar-title">历年六级真题</h2>
+        <p class="sidebar-sub">2021 年 12 月 – 2026 年 6 月 · 离线内置</p>
+      </div>
+      <button class="x mobile-only" id="close-sidebar" type="button" aria-label="关闭目录">×</button>
+    </div>
+    <div class="mode-switch" role="group" aria-label="考试级别切换">
+      <button class="btn mode-btn" type="button" data-mode-choice="cet6">六级 CET-6</button>
+      <button class="btn mode-btn" type="button" data-mode-choice="cet4">四级 CET-4</button>
+    </div>
+    <div class="filters">
+      <label class="filter-field">
+        <span>年份筛选</span>
+        <select id="year"><option value="all">全部年份</option></select>
+      </label>
+      <label class="filter-field">
+        <span>快速搜索</span>
+        <input id="search-paper" type="search" placeholder="标题/关键词…" autocomplete="off">
+      </label>
+    </div>
+    <div id="catalog" class="catalog-list"></div>
+    <div class="import-list" id="imports" hidden></div>
+    <div class="sidebar-foot">
+      <button class="btn full-btn" id="open-import" type="button">+ 导入自定义双语文章</button>
+    </div>
+  </aside>
+
+  <div class="reader" id="reader">
+    <div class="reader-head">
+      <div class="reader-title-wrap">
+        <h1 id="exam-title"></h1>
+        <p id="exam-banner" class="exam-banner" hidden></p>
+      </div>
+      <div class="paper-nav" id="paper-nav">
+        <button class="btn small-btn mode-quick-btn" id="quick-mode-toggle" type="button">切到四级</button>
+        <button class="btn small-btn" id="prev-paper" type="button" aria-label="上一套">‹ 上一套</button>
+        <button class="btn small-btn" id="next-paper" type="button" aria-label="下一套">下一套 ›</button>
+      </div>
+    </div>
+
+    <div class="reader-tools" id="reader-tools">
+      <nav class="section-tabs" id="section-tabs" aria-label="阅读题型"></nav>
+      <div class="layout-options" aria-label="排版">
+        <button class="btn" type="button" data-layout-choice="stack">上下对照</button>
+        <button class="btn" type="button" data-layout-choice="split">左右对照</button>
+        <button class="btn" type="button" data-layout-choice="en">只看英文</button>
+      </div>
+    </div>
+
+    <div id="reading-content"></div>
+    <noscript><p class="noscript-tip">请开启 JavaScript 以显示内容与点词功能。</p></noscript>
+  </div>
+</main>
+
+<footer class="wrap site-foot">
+  <p>已内置 2021 年 12 月 – 2026 年 6 月全部英语四级与六级阅读真题及离线词典，全程离线可用。</p>
+  <details>
+    <summary>离线词典说明</summary>
+    <p>内置通用词典节选自 ECDICT（MIT License）并补充四六级真题高频词与试卷语境释义。</p>
+  </details>
+</footer>
+
+<div id="word-pop" role="region" aria-labelledby="pop-title" hidden>
+  <div class="pop-head">
+    <div>
+      <h2 class="pop-title" id="pop-title"></h2>
+      <div class="pop-meta" id="pop-meta"></div>
+    </div>
+    <button class="x" id="close-word" type="button" aria-label="关闭释义">×</button>
+  </div>
+  <p class="pop-meaning" id="pop-meaning" aria-live="polite"></p>
+  <div class="pop-actions">
+    <button class="btn primary" id="save-word" type="button">加入生词本</button>
+  </div>
+</div>
+
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <div class="dialog-head">
+    <h2 id="settings-title">阅读设置</h2>
+    <button type="button" class="x" data-close="settings-dialog" aria-label="关闭">×</button>
+  </div>
+  <div class="setting-group">
+    <span class="setting-label">考试模式</span>
+    <div class="seg-group">
+      <button type="button" class="btn" data-mode-choice="cet6">六级模式 (CET-6)</button>
+      <button type="button" class="btn" data-mode-choice="cet4">四级模式 (CET-4)</button>
+    </div>
+  </div>
+  <div class="setting-group">
+    <span class="setting-label">阅读主题</span>
+    <div class="seg-group" id="theme-group">
+      <button type="button" class="btn" data-theme-choice="light">纸白</button>
+      <button type="button" class="btn" data-theme-choice="sepia">护眼米黄</button>
+      <button type="button" class="btn" data-theme-choice="dark">夜间深色</button>
+    </div>
+  </div>
+  <div class="setting-group">
+    <span class="setting-label">字体大小 <strong id="font-label">标准</strong></span>
+    <div class="seg-group" id="font-group">
+      <button type="button" class="btn" data-font-choice="sm">偏小</button>
+      <button type="button" class="btn" data-font-choice="md">标准</button>
+      <button type="button" class="btn" data-font-choice="lg">较大</button>
+      <button type="button" class="btn" data-font-choice="xl">特大</button>
+    </div>
+  </div>
+  <div class="setting-group">
+    <span class="setting-label">双语排版</span>
+    <div class="seg-group">
+      <button type="button" class="btn" data-layout-choice="stack">上下对照</button>
+      <button type="button" class="btn" data-layout-choice="split">左右对照</button>
+      <button type="button" class="btn" data-layout-choice="en">只看英文</button>
+    </div>
+  </div>
+  <div class="setting-group setting-footer-group">
+    <span class="setting-label">更多</span>
+    <div class="seg-group">
+      <button type="button" class="btn" id="settings-open-import">导入自定义双语文章</button>
+      <button type="button" class="btn donate-entry-btn" id="open-donate">打赏支持</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="donate-dialog" aria-labelledby="donate-title">
+  <div class="dialog-head">
+    <h2 id="donate-title">打赏支持</h2>
+    <button type="button" class="x" data-close="donate-dialog" aria-label="关闭">×</button>
+  </div>
+  <div class="donate-body">
+    <p class="dialog-tip">完全离线免费使用，如对备考有帮助欢迎随心打赏～</p>
+    <div class="donate-qr-frame">
+      <img src="donate_qr.jpg" alt="微信收款二维码" class="donate-qr" id="donate-qr-img">
+    </div>
+    <p class="donate-hint">截图保存后打开微信扫一扫即可，感谢支持！</p>
+  </div>
+</dialog>
+
+<dialog id="import-dialog" aria-labelledby="import-title">
+  <form id="import-form">
+    <div class="dialog-head">
+      <h2 id="import-title">导入双语文章</h2>
+      <button type="button" class="x" data-close="import-dialog" aria-label="关闭">×</button>
+    </div>
+    <p class="dialog-tip">粘贴英文正文与中文译文，两侧段数须一致，用空行隔开各段。文章将保存在本机离线存储中。</p>
+    <label class="field">标题<input required maxlength="100" id="import-name" placeholder="例如 自选精读 · 人工智能"></label>
+    <div class="dialog-grid">
+      <label class="field">英文原文<textarea required maxlength="65000" id="import-en" lang="en"></textarea></label>
+      <label class="field">中文译文<textarea required maxlength="65000" id="import-zh"></textarea></label>
+    </div>
+    <p id="import-error" class="import-error" role="alert" hidden></p>
+    <button type="submit" class="btn primary full-btn">加入离线精读</button>
+  </form>
+</dialog>
+
+<dialog id="saved-dialog" aria-labelledby="saved-title">
+  <div class="dialog-head">
+    <h2 id="saved-title">生词本</h2>
+    <button type="button" class="x" data-close="saved-dialog" aria-label="关闭">×</button>
+  </div>
+  <div id="saved-tools" class="saved-tools" hidden>
+    <button type="button" class="btn small-btn" id="clear-saved">清空生词本</button>
+  </div>
+  <div id="saved-list"></div>
+</dialog>
+
+<script src="dict.js"></script>
+<script src="exams_cet6.js"></script>
+<script src="exams_cet4.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

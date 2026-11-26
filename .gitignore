@@ -1,0 +1,13 @@
+# Signing keys (never commit private keys)
+*.keystore
+*.jks
+*.p12
+
+# Build artifacts & releases (uploaded via GitHub Releases)
+build/
+*.apk
+*.idsig
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
