@@ -91,10 +91,11 @@ def main():
     for d in (out_dir, gen_dir, cls_dir, dex_dir):
         os.makedirs(d, exist_ok=True)
 
-    # 1. Package resources + assets into base APK with aapt
+    # 1. Package resources + assets into base APK with aapt (-0 webm keeps audio uncompressed for AssetFileDescriptor!)
     unaligned_apk = os.path.join(out_dir, 'app-unaligned.apk')
     run([
         AAPT, 'package', '-f', '-m',
+        '-0', 'webm',
         '-J', gen_dir,
         '-M', os.path.join(stage, 'AndroidManifest.xml'),
         '-S', os.path.join(stage, 'res'),
@@ -169,12 +170,16 @@ def main():
     # 8. Verify signature & APK contents
     run([APKSIGNER, 'verify', '--verbose', signed_stage_apk], env=env, cwd=stage)
 
-    # Copy signed APK to workspace and Desktop
+    # Copy signed APK to workspace (and Desktop if writable)
     dest_ws = os.path.join(PROJECT_DIR, '四六级双语点词阅读.apk')
     dest_root = r'e:\哈基米\四六级双语点词阅读.apk'
     dest_desk = r'c:\Users\HL\Desktop\四六级双语点词阅读.apk'
-    for dst in (dest_ws, dest_root, dest_desk):
+    for dst in (dest_ws, dest_root):
         shutil.copy2(signed_stage_apk, dst)
+    try:
+        shutil.copy2(signed_stage_apk, dest_desk)
+    except OSError:
+        pass
     # Remove old v1 filename so Desktop/workspace stay clean
     for old_p in (
         os.path.join(PROJECT_DIR, 'CET6_双语点词阅读.apk'),

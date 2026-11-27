@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-mode="cet6">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>四六级阅读 · 双语点词</title>
+<title>四六级真题 · 听读译写</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -13,13 +13,20 @@
     <button class="brand-btn" id="catalog-toggle" type="button" aria-expanded="false" aria-controls="sidebar">
       <span class="brand-mark" id="brand-level">CET-6</span>
       <span class="brand-text">
-        <strong id="header-paper">四六级阅读</strong>
-        <small id="header-sub">点击切换套卷 ▾</small>
+        <strong id="header-paper">四六级真题</strong>
+        <small id="header-sub">点击切换套卷 · 目录 ▾</small>
       </span>
     </button>
     <div class="utility">
-      <button class="btn icon-btn" id="open-saved" type="button" aria-label="生词本">生词本 <span class="badge" id="saved-count">0</span></button>
-      <button class="btn icon-btn" id="open-settings" type="button" aria-label="阅读设置">设置</button>
+      <button class="btn head-btn" id="open-saved" type="button" aria-label="生词本">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v17l-7-4-7 4V4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+        <span class="head-btn-txt">生词</span>
+        <span class="badge" id="saved-count">0</span>
+      </button>
+      <button class="btn head-btn" id="open-settings" type="button" aria-label="阅读设置">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        <span class="head-btn-txt">设置</span>
+      </button>
     </div>
   </div>
 </header>
@@ -31,7 +38,7 @@
     <div class="sidebar-head">
       <div>
         <h2 id="sidebar-title">历年六级真题</h2>
-        <p class="sidebar-sub">2021 年 12 月 – 2026 年 6 月 · 离线内置</p>
+        <p class="sidebar-sub">2021 年 12 月 – 2026 年 6 月 · 听读译写全内置</p>
       </div>
       <button class="x mobile-only" id="close-sidebar" type="button" aria-label="关闭目录">×</button>
     </div>
@@ -45,7 +52,7 @@
         <select id="year"><option value="all">全部年份</option></select>
       </label>
       <label class="filter-field">
-        <span>快速搜索</span>
+        <span>搜索题目</span>
         <input id="search-paper" type="search" placeholder="标题/关键词…" autocomplete="off">
       </label>
     </div>
@@ -57,34 +64,56 @@
   </aside>
 
   <div class="reader" id="reader">
-    <div class="reader-head">
-      <div class="reader-title-wrap">
-        <h1 id="exam-title"></h1>
-        <p id="exam-banner" class="exam-banner" hidden></p>
+    <section class="paper-hero">
+      <div class="paper-hero-top">
+        <div class="paper-hero-meta">
+          <span class="level-chip" id="hero-level-chip">英语六级 · CET-6</span>
+          <h1 id="exam-title"></h1>
+        </div>
+        <div class="paper-nav" id="paper-nav">
+          <button class="btn pill-btn mode-quick-btn" id="quick-mode-toggle" type="button">切到四级</button>
+          <button class="btn pill-btn" id="prev-paper" type="button" aria-label="上一套">‹ 上套</button>
+          <button class="btn pill-btn" id="next-paper" type="button" aria-label="下一套">下套 ›</button>
+        </div>
       </div>
-      <div class="paper-nav" id="paper-nav">
-        <button class="btn small-btn mode-quick-btn" id="quick-mode-toggle" type="button">切到四级</button>
-        <button class="btn small-btn" id="prev-paper" type="button" aria-label="上一套">‹ 上一套</button>
-        <button class="btn small-btn" id="next-paper" type="button" aria-label="下一套">下一套 ›</button>
-      </div>
-    </div>
+      <p id="exam-banner" class="exam-banner" hidden></p>
+      <nav class="part-nav" id="part-nav" aria-label="试卷模块">
+        <button class="part-tab" type="button" data-main-part="writing">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>写作</span>
+        </button>
+        <button class="part-tab" type="button" data-main-part="listening">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3v5zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3v5z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          <span>听力</span>
+        </button>
+        <button class="part-tab" type="button" data-main-part="reading">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+          <span>阅读</span>
+        </button>
+        <button class="part-tab" type="button" data-main-part="translation">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>翻译</span>
+        </button>
+      </nav>
+    </section>
 
     <div class="reader-tools" id="reader-tools">
-      <nav class="section-tabs" id="section-tabs" aria-label="阅读题型"></nav>
-      <div class="layout-options" aria-label="排版">
+      <nav class="section-tabs" id="section-tabs" aria-label="子题型"></nav>
+      <div class="layout-options" id="layout-options" aria-label="排版">
         <button class="btn" type="button" data-layout-choice="stack">上下对照</button>
         <button class="btn" type="button" data-layout-choice="split">左右对照</button>
         <button class="btn" type="button" data-layout-choice="en">只看英文</button>
       </div>
     </div>
 
+    <div id="audio-bar-slot"></div>
     <div id="reading-content"></div>
     <noscript><p class="noscript-tip">请开启 JavaScript 以显示内容与点词功能。</p></noscript>
   </div>
 </main>
 
 <footer class="wrap site-foot">
-  <p>已内置 2021 年 12 月 – 2026 年 6 月全部英语四级与六级阅读真题及离线词典，全程离线可用。</p>
+  <p>已内置 2021 年 12 月 – 2026 年 6 月全部英语四级与六级写作、听力（含音频）、阅读与翻译真题及离线词典，全程纯离线可用。</p>
   <details>
     <summary>离线词典说明</summary>
     <p>内置通用词典节选自 ECDICT（MIT License）并补充四六级真题高频词与试卷语境释义。</p>
@@ -107,7 +136,7 @@
 
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <div class="dialog-head">
-    <h2 id="settings-title">阅读设置</h2>
+    <h2 id="settings-title">学习设置</h2>
     <button type="button" class="x" data-close="settings-dialog" aria-label="关闭">×</button>
   </div>
   <div class="setting-group">
@@ -120,9 +149,9 @@
   <div class="setting-group">
     <span class="setting-label">阅读主题</span>
     <div class="seg-group" id="theme-group">
-      <button type="button" class="btn" data-theme-choice="light">纸白</button>
-      <button type="button" class="btn" data-theme-choice="sepia">护眼米黄</button>
-      <button type="button" class="btn" data-theme-choice="dark">夜间深色</button>
+      <button type="button" class="btn" data-theme-choice="light">青瓷纸白</button>
+      <button type="button" class="btn" data-theme-choice="sepia">羊皮护眼</button>
+      <button type="button" class="btn" data-theme-choice="dark">深邃墨夜</button>
     </div>
   </div>
   <div class="setting-group">

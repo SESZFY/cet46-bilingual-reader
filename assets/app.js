@@ -7,6 +7,9 @@
       name: '六级',
       catalog: window.CET6_CATALOG || [],
       exams: window.CET6_EXAMS || {},
+      writing: window.CET6_WRITING || {},
+      translation: window.CET6_TRANSLATION || {},
+      listening: window.CET6_LISTENING || {},
       glosses: window.CET6_GLOSSES || {}
     },
     cet4: {
@@ -14,6 +17,9 @@
       name: '四级',
       catalog: window.CET4_CATALOG || [],
       exams: window.CET4_EXAMS || {},
+      writing: window.CET4_WRITING || {},
+      translation: window.CET4_TRANSLATION || {},
+      listening: window.CET4_LISTENING || {},
       glosses: window.CET4_GLOSSES || {}
     }
   };
@@ -59,6 +65,12 @@
   function plainKey(word) {
     return word.toLowerCase().replace(/’/g, "'");
   }
+  function fmtTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) sec = 0;
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
 
   let mode = restore('mode', 'cet6');
   if (!datasets[mode] || !datasets[mode].catalog.length) {
@@ -69,22 +81,24 @@
     cet4: datasets.cet4.catalog[0]?.key || '2026-06-1'
   });
 
-  function currentDataset() {
-    return datasets[mode];
-  }
-  function currentCatalog() {
-    return currentDataset().catalog;
-  }
+  function currentDataset() { return datasets[mode]; }
+  function currentCatalog() { return currentDataset().catalog; }
 
   const defaultLayout = window.innerWidth <= 820 ? 'stack' : 'split';
   let selected = lastPapers[mode] || currentCatalog()[0]?.key || '2026-06-1';
   if (!currentCatalog().some((e) => e.key === selected)) {
     selected = currentCatalog()[0]?.key || '2026-06-1';
   }
-  let selectedPart = restore('lastPart', 'a');
+  let mainPart = restore('mainPart', 'reading'); // 'writing' | 'listening' | 'reading' | 'translation'
+  let selectedPart = restore('lastPart', 'a');   // reading sub-tab
+  let listenFilter = 'all';                      // 'all' | 'a' | 'b' | 'c'
+  let showListenScript = false;
+  let showWritingRef = false;
+  let showTransRef = false;
   let saved = restore('saved', []);
   let imported = restore('imported', []);
   let selections = restore('answers', {});
+  let drafts = restore('drafts', {});
   let showingAnswers = false;
   let selectedWord = null;
   let layout = restore('layout', defaultLayout);
@@ -93,29 +107,215 @@
 
   const fontNames = { sm: '偏小', md: '标准', lg: '较大', xl: '特大' };
   const themeBars = {
-    light: ['#093c34', '#fffefb', true],
-    sepia: ['#1f4d40', '#faf4e6', true],
-    dark: ['#0b2520', '#0f1413', false]
+    light: { cet6: ['#073b32', '#fffdf9', true], cet4: ['#0a3a4f', '#fffdf9', true] },
+    sepia: { cet6: ['#1b4d3f', '#fcf6e8', true], cet4: ['#154659', '#fcf6e8', true] },
+    dark:  { cet6: ['#09201c', '#0d1312', false], cet4: ['#0a1f29', '#0d1312', false] }
   };
 
-  function getPaperEntry(key) {
-    return currentCatalog().find((e) => e.key === key);
+  // ==================== Audio Controller (Native MediaPlayer + HTML5 fallback) ====================
+  const useNativeAudio = Boolean(window.AndroidAudio && typeof window.AndroidAudio.load === 'function');
+  const speeds = [0.8, 1.0, 1.2, 1.5];
+  const audioState = {
+    path: '',
+    playing: false,
+    positionMs: 0,
+    durationMs: 0,
+    speed: 1.0,
+    scrubbing: false,
+    timer: null,
+    htmlAudio: null,
+    error: ''
+  };
+
+  function stopAudio() {
+    if (audioState.timer) { clearInterval(audioState.timer); audioState.timer = null; }
+    if (useNativeAudio) {
+      try { window.AndroidAudio.stop(); } catch {}
+    } else if (audioState.htmlAudio) {
+      try { audioState.htmlAudio.pause(); audioState.htmlAudio.src = ''; } catch {}
+      audioState.htmlAudio = null;
+    }
+    audioState.path = '';
+    audioState.playing = false;
+    audioState.positionMs = 0;
+    audioState.durationMs = 0;
+    audioState.error = '';
   }
-  function getExamSections(key) {
+
+  function loadAudioTrack(assetPath) {
+    if (assetPath === audioState.path && audioState.durationMs > 0) {
+      syncAudioDOM();
+      return;
+    }
+    stopAudio();
+    if (!assetPath) return;
+    audioState.path = assetPath;
+    if (useNativeAudio) {
+      try {
+        const res = JSON.parse(window.AndroidAudio.load(assetPath));
+        if (res && res.ok) {
+          audioState.durationMs = res.duration || 0;
+          audioState.error = '';
+        } else {
+          audioState.error = '音频加载失败';
+        }
+      } catch {
+        audioState.error = '音频加载失败';
+      }
+      syncAudioDOM();
+    } else {
+      const a = new Audio(assetPath);
+      a.preload = 'metadata';
+      a.playbackRate = audioState.speed;
+      a.addEventListener('loadedmetadata', () => {
+        audioState.durationMs = Math.floor((a.duration || 0) * 1000);
+        syncAudioDOM();
+      });
+      a.addEventListener('timeupdate', () => {
+        if (!audioState.scrubbing) {
+          audioState.positionMs = Math.floor((a.currentTime || 0) * 1000);
+          syncAudioDOM();
+        }
+      });
+      a.addEventListener('ended', () => {
+        audioState.playing = false;
+        syncAudioDOM();
+      });
+      a.addEventListener('error', () => {
+        audioState.error = '浏览器离线 HTML 需在 APK 或本地目录播放音频';
+        syncAudioDOM();
+      });
+      audioState.htmlAudio = a;
+      syncAudioDOM();
+    }
+  }
+
+  function startPollTimer() {
+    if (audioState.timer || !useNativeAudio) return;
+    audioState.timer = setInterval(() => {
+      if (!audioState.path || audioState.scrubbing) return;
+      try {
+        const st = JSON.parse(window.AndroidAudio.getState());
+        audioState.playing = Boolean(st.playing);
+        audioState.positionMs = st.position || 0;
+        if (st.duration) audioState.durationMs = st.duration;
+        syncAudioDOM();
+        if (!audioState.playing) {
+          clearInterval(audioState.timer);
+          audioState.timer = null;
+        }
+      } catch {}
+    }, 250);
+  }
+
+  function togglePlay() {
+    if (!audioState.path) return;
+    if (useNativeAudio) {
+      if (audioState.playing) {
+        window.AndroidAudio.pause();
+        audioState.playing = false;
+      } else {
+        window.AndroidAudio.play();
+        audioState.playing = true;
+        startPollTimer();
+      }
+      syncAudioDOM();
+    } else if (audioState.htmlAudio) {
+      if (audioState.playing) {
+        audioState.htmlAudio.pause();
+        audioState.playing = false;
+      } else {
+        audioState.htmlAudio.play().then(() => {
+          audioState.playing = true;
+          syncAudioDOM();
+        }).catch(() => {
+          audioState.error = '音频无法播放';
+          syncAudioDOM();
+        });
+      }
+      syncAudioDOM();
+    }
+  }
+
+  function seekAudioMs(targetMs) {
+    const clamped = Math.max(0, Math.min(targetMs, audioState.durationMs || 0));
+    audioState.positionMs = clamped;
+    if (useNativeAudio) {
+      window.AndroidAudio.seekTo(Math.floor(clamped));
+    } else if (audioState.htmlAudio) {
+      audioState.htmlAudio.currentTime = clamped / 1000;
+    }
+    syncAudioDOM();
+  }
+
+  function cycleSpeed() {
+    const idx = speeds.indexOf(audioState.speed);
+    audioState.speed = speeds[(idx + 1) % speeds.length];
+    if (useNativeAudio) {
+      window.AndroidAudio.setSpeed(audioState.speed);
+    } else if (audioState.htmlAudio) {
+      audioState.htmlAudio.playbackRate = audioState.speed;
+    }
+    syncAudioDOM();
+  }
+
+  window.__onAudioEnded = function () {
+    audioState.playing = false;
+    audioState.positionMs = audioState.durationMs;
+    if (audioState.timer) { clearInterval(audioState.timer); audioState.timer = null; }
+    syncAudioDOM();
+  };
+
+  function syncAudioDOM() {
+    const playBtn = $('audio-play-btn');
+    const slider = $('audio-slider');
+    const timeEl = $('audio-time');
+    const speedBtn = $('audio-speed-btn');
+    if (!playBtn || !slider || !timeEl) return;
+    playBtn.innerHTML = audioState.playing
+      ? '<svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>';
+    playBtn.setAttribute('aria-label', audioState.playing ? '暂停' : '播放');
+    const dur = audioState.durationMs || 0;
+    const pos = audioState.positionMs || 0;
+    const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
+    if (!audioState.scrubbing) {
+      slider.max = String(dur || 100);
+      slider.value = String(pos);
+    }
+    slider.style.setProperty('--pct', pct.toFixed(2) + '%');
+    timeEl.textContent = audioState.error ? audioState.error : (fmtTime(pos / 1000) + ' / ' + fmtTime(dur / 1000));
+    if (speedBtn) speedBtn.textContent = audioState.speed.toFixed(1).replace('.0', '') + 'x 倍速';
+  }
+
+  // ==================== Helpers ====================
+  function getPaperEntry(key) { return currentCatalog().find((e) => e.key === key); }
+  function getReadingSections(key) {
     const ds = currentDataset();
     const entry = getPaperEntry(key);
     if (!entry) return null;
     if (entry.sharedWith && ds.exams[entry.sharedWith]) return ds.exams[entry.sharedWith];
     return ds.exams[key] || null;
   }
-  function answerKey(qNum) {
-    return mode + ':' + selected + ':' + qNum;
+  function getListeningData(key) {
+    const ds = currentDataset();
+    const entry = getPaperEntry(key);
+    const ref = (entry && entry.listenSharedWith) || key;
+    return { data: ds.listening[ref] || null, sharedFrom: ref !== key ? ref : null };
   }
+  function answerKey(qNum) { return mode + ':' + selected + ':' + qNum; }
   function getSavedAnswer(qNum) {
     const v = selections[answerKey(qNum)];
     if (v !== undefined) return v;
     if (mode === 'cet6') return selections[selected + ':' + qNum] || '';
     return '';
+  }
+
+  function syncSystemBars() {
+    if (window.AndroidApp && typeof window.AndroidApp.setSystemBars === 'function') {
+      const [s, n, l] = (themeBars[theme] && themeBars[theme][mode]) || themeBars.light.cet6;
+      window.AndroidApp.setSystemBars(s, n, l);
+    }
   }
 
   function rebuildYearOptions() {
@@ -129,24 +329,26 @@
 
   function syncModeUI() {
     const ds = currentDataset();
+    document.documentElement.dataset.mode = mode;
     const otherName = mode === 'cet6' ? '四级' : '六级';
     $('brand-level').textContent = ds.code;
+    $('hero-level-chip').textContent = '英语' + ds.name + ' · ' + ds.code;
     $('sidebar-title').textContent = '历年' + ds.name + '真题';
     $('quick-mode-toggle').textContent = '切到' + otherName;
     document.querySelectorAll('[data-mode-choice]').forEach((el) => {
       el.setAttribute('aria-pressed', String(el.dataset.modeChoice === mode));
     });
     rebuildYearOptions();
+    syncSystemBars();
   }
 
   function setMode(nextMode, keepSameYearKey = true) {
-    if (!datasets[nextMode] || !datasets[nextMode].catalog.length) return;
-    if (nextMode === mode) return;
+    if (!datasets[nextMode] || !datasets[nextMode].catalog.length || nextMode === mode) return;
+    stopAudio();
     const prevKey = selected;
     mode = nextMode;
     remember('mode', mode);
     const cat = currentCatalog();
-    // Try to stay on the exact same exam paper (e.g. 2025-12-1) if user switches between CET-6 and CET-4!
     if (keepSameYearKey && !prevKey.startsWith('import-') && cat.some((e) => e.key === prevKey)) {
       selected = prevKey;
     } else if (lastPapers[mode] && cat.some((e) => e.key === lastPapers[mode])) {
@@ -156,8 +358,10 @@
     }
     lastPapers[mode] = selected;
     remember('lastPapers', lastPapers);
-    selectedPart = 'a';
     showingAnswers = false;
+    showListenScript = false;
+    showWritingRef = false;
+    showTransRef = false;
     closeWord();
     syncModeUI();
     updateCatalog();
@@ -173,10 +377,7 @@
       el.setAttribute('aria-pressed', String(el.dataset.themeChoice === theme));
     });
     remember('theme', theme);
-    if (window.AndroidApp && typeof window.AndroidApp.setSystemBars === 'function') {
-      const [s, n, l] = themeBars[theme];
-      window.AndroidApp.setSystemBars(s, n, l);
-    }
+    syncSystemBars();
   }
 
   function setFontSize(value) {
@@ -202,10 +403,8 @@
   }
 
   function openDrawer(open) {
-    const sb = $('sidebar');
-    const bd = $('drawer-backdrop');
-    sb.classList.toggle('open', open);
-    bd.hidden = !open;
+    $('sidebar').classList.toggle('open', open);
+    $('drawer-backdrop').hidden = !open;
     $('catalog-toggle').setAttribute('aria-expanded', String(open));
   }
 
@@ -270,12 +469,6 @@
     return labels;
   }
 
-  function paperMatchesQuery(entry, q) {
-    if (!q) return true;
-    const hay = (entry.key + ' ' + label(entry.key) + ' ' + (entry.titles || '')).toLowerCase();
-    return hay.includes(q);
-  }
-
   function updateCatalog() {
     const list = $('catalog');
     list.replaceChildren();
@@ -286,7 +479,10 @@
 
     for (const entry of currentCatalog()) {
       if (year !== 'all' && !entry.key.startsWith(year + '-')) continue;
-      if (!paperMatchesQuery(entry, query)) continue;
+      if (query) {
+        const hay = (entry.key + ' ' + label(entry.key) + ' ' + (entry.titles || '')).toLowerCase();
+        if (!hay.includes(query)) continue;
+      }
       const [y, m, set] = entry.key.split('-');
       const month = y + '-' + m;
       if (month !== lastGroup) {
@@ -297,8 +493,7 @@
         lastGroup = month;
       }
       const route = button('第 ' + set + ' 套', 'catalog-item');
-      const tag = entry.sharedWith ? '同第1套阅读' : '全4篇内置';
-      route.append(node('small', '', tag));
+      route.append(node('small', '', '听读译写全卷'));
       if (entry.key === selected) route.setAttribute('aria-current', 'true');
       route.dataset.exam = entry.key;
       group.append(route);
@@ -321,63 +516,457 @@
   }
 
   function showPaper(key, scroll = true) {
+    stopAudio();
     selected = key;
-    selectedPart = 'a';
     showingAnswers = false;
+    showListenScript = false;
+    showWritingRef = false;
+    showTransRef = false;
     if (!key.startsWith('import-')) {
       lastPapers[mode] = selected;
       remember('lastPapers', lastPapers);
-      remember('lastPart', selectedPart);
     }
     updateCatalog();
     closeWord();
     renderReader();
     openDrawer(false);
-    if (scroll) {
-      window.scrollTo({ top: 0, behavior: 'instant' });
-    }
+    if (scroll) window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   function updatePrevNext() {
     const cat = currentCatalog();
     const idx = cat.findIndex((e) => e.key === selected);
     const nav = $('paper-nav');
-    if (idx === -1) {
-      nav.hidden = true;
-      return;
-    }
+    if (idx === -1) { nav.hidden = true; return; }
     nav.hidden = false;
     $('prev-paper').disabled = idx <= 0;
     $('next-paper').disabled = idx >= cat.length - 1;
   }
 
+  // ==================== Renderers ====================
   function renderReader() {
     const parent = $('reading-content');
     const tabs = $('section-tabs');
+    const audioSlot = $('audio-bar-slot');
     parent.replaceChildren();
     tabs.replaceChildren();
+    audioSlot.replaceChildren();
 
     const ds = currentDataset();
     const importedArticle = imported.find((item) => item.key === selected);
-    const titleText = importedArticle ? importedArticle.title : ds.name + ' · ' + label(selected);
-    $('exam-title').textContent = titleText;
+    $('exam-title').textContent = importedArticle ? importedArticle.title : label(selected);
     $('header-paper').textContent = importedArticle ? importedArticle.title : label(selected);
     updatePrevNext();
 
     const banner = $('exam-banner');
+    $('part-nav').hidden = Boolean(importedArticle);
+
     if (importedArticle) {
+      stopAudio();
       banner.hidden = true;
       $('reader-tools').hidden = false;
+      $('layout-options').hidden = false;
       const sheet = node('article', 'sheet');
       sheet.append(columnLabels(), ...importedArticle.paragraphs.map(({ en, zh }, i) => pair(en, zh, String(i + 1))));
       parent.append(sheet);
       return;
     }
 
+    document.querySelectorAll('[data-main-part]').forEach((el) => {
+      el.setAttribute('aria-pressed', String(el.dataset.mainPart === mainPart));
+    });
+
+    if (mainPart !== 'listening') {
+      stopAudio();
+    }
+
+    if (mainPart === 'writing') {
+      banner.hidden = true;
+      $('reader-tools').hidden = true;
+      renderWriting(parent, ds.writing[selected]);
+    } else if (mainPart === 'listening') {
+      renderListening(parent, audioSlot, tabs, banner);
+    } else if (mainPart === 'translation') {
+      banner.hidden = true;
+      $('reader-tools').hidden = true;
+      renderTranslation(parent, ds.translation[selected]);
+    } else {
+      renderReading(parent, tabs, banner);
+    }
+  }
+
+  function renderWriting(parent, w) {
+    if (!w) {
+      parent.append(node('p', 'dialog-tip', '本套卷暂无写作数据。'));
+      return;
+    }
+    const ds = currentDataset();
+    const sheet = node('article', 'sheet');
+    const head = node('div', 'sheet-heading');
+    head.append(node('p', 'kicker', ds.code + ' · Part I Writing · 30 分钟'), node('h3', '', w.title || '英语写作真题'));
+    sheet.append(head);
+
+    const body = node('div', 'wt-card-body');
+    const promptBox = node('div', 'wt-prompt');
+    promptBox.lang = 'en';
+    addWords(promptBox, w.directions || '');
+    body.append(promptBox);
+
+    if (w.task) {
+      const tip = node('div', 'wt-outline-item');
+      tip.append(node('strong', '', '审题核心'), document.createTextNode(w.task));
+      body.append(tip);
+    }
+
+    // Interactive writing draft pad with live word counter
+    const draftKey = mode + ':w:' + selected;
+    const draftWrap = node('div', 'draft-box');
+    const draftHead = node('div', 'draft-head');
+    const wcSpan = node('span', '', '已写 0 词');
+    draftHead.append(node('span', '', '我的写作草稿（自动保存本机）'), wcSpan);
+    const ta = node('textarea', 'draft-area');
+    ta.lang = 'en';
+    ta.placeholder = '在此练习写作（支持离线自动保存）…';
+    ta.value = drafts[draftKey] || '';
+    const updateWc = () => {
+      const words = ta.value.trim() ? ta.value.trim().split(/\s+/).length : 0;
+      wcSpan.textContent = '已写 ' + words + ' 词（建议 ' + (mode === 'cet6' ? '150–200' : '120–180') + ' 词）';
+    };
+    updateWc();
+    ta.addEventListener('input', () => {
+      drafts[draftKey] = ta.value;
+      remember('drafts', drafts);
+      updateWc();
+    });
+    draftWrap.append(draftHead, ta);
+    body.append(draftWrap);
+
+    const actions = node('div', 'wt-actions');
+    const refBtn = button(showWritingRef ? '隐藏参考范文与解析' : '查看参考范文与解析', 'btn primary');
+    refBtn.addEventListener('click', () => { showWritingRef = !showWritingRef; renderReader(); });
+    actions.append(refBtn);
+    body.append(actions);
+    sheet.append(body);
+
+    if (showWritingRef) {
+      const refSheet = node('article', 'sheet');
+      const rHead = node('div', 'sheet-heading');
+      rHead.append(node('p', 'kicker', '高分参考范文 · 双语点词'), node('h3', '', '参考范文与译文'));
+      refSheet.append(rHead);
+      const essayEn = w.essay || [];
+      const essayZh = w.essayZh || [];
+      const maxLen = Math.max(essayEn.length, essayZh.length);
+      for (let i = 0; i < maxLen; i++) {
+        refSheet.append(pair(essayEn[i] || '', essayZh[i] || '', 'P' + (i + 1)));
+      }
+      if (w.outline && w.outline.length) {
+        const block = node('div', 'wt-block');
+        block.append(node('h4', '', '谋篇结构与写作思路'));
+        const ul = node('ul', 'wt-outline-list');
+        for (const it of w.outline) {
+          const li = node('li', 'wt-outline-item');
+          li.append(node('strong', '', it.title), document.createTextNode(it.detail));
+          ul.append(li);
+        }
+        block.append(ul);
+        refSheet.append(block);
+      }
+      parent.append(sheet, refSheet);
+    } else {
+      parent.append(sheet);
+    }
+  }
+
+  function renderTranslation(parent, tr) {
+    if (!tr) {
+      parent.append(node('p', 'dialog-tip', '本套卷暂无翻译数据。'));
+      return;
+    }
+    const ds = currentDataset();
+    const sheet = node('article', 'sheet');
+    const head = node('div', 'sheet-heading');
+    head.append(node('p', 'kicker', ds.code + ' · Part IV Translation · 30 分钟'), node('h3', '', tr.title || '汉译英段落翻译'));
+    sheet.append(head);
+
+    const body = node('div', 'wt-card-body');
+    const stemBox = node('div', 'wt-prompt is-zh');
+    stemBox.textContent = tr.stem || '';
+    body.append(stemBox);
+
+    const draftKey = mode + ':t:' + selected;
+    const draftWrap = node('div', 'draft-box');
+    const draftHead = node('div', 'draft-head');
+    draftHead.append(node('span', '', '我的翻译练习（自动保存本机）'));
+    const ta = node('textarea', 'draft-area');
+    ta.lang = 'en';
+    ta.placeholder = '在此输入英文译文…';
+    ta.value = drafts[draftKey] || '';
+    ta.addEventListener('input', () => {
+      drafts[draftKey] = ta.value;
+      remember('drafts', drafts);
+    });
+    draftWrap.append(draftHead, ta);
+    body.append(draftWrap);
+
+    const actions = node('div', 'wt-actions');
+    const refBtn = button(showTransRef ? '隐藏参考译文与解析' : '查看参考译文与逐句精讲', 'btn primary');
+    refBtn.addEventListener('click', () => { showTransRef = !showTransRef; renderReader(); });
+    actions.append(refBtn);
+    body.append(actions);
+    sheet.append(body);
+
+    if (showTransRef) {
+      const refSheet = node('article', 'sheet');
+      const rHead = node('div', 'sheet-heading');
+      rHead.append(node('p', 'kicker', '高分参考译文 · 点词查义'), node('h3', '', '整篇参考译文与精讲'));
+      refSheet.append(rHead);
+      refSheet.append(pair(tr.translation || '', tr.stem || '', '译'));
+      if (tr.global) {
+        const gBlock = node('div', 'wt-block');
+        gBlock.append(node('h4', '', '全篇时态与翻译策略'));
+        const p = node('div', 'wt-outline-item');
+        p.style.whiteSpace = 'pre-line';
+        p.textContent = tr.global;
+        gBlock.append(p);
+        refSheet.append(gBlock);
+      }
+      if (tr.sentences && tr.sentences.length) {
+        const sBlock = node('div', 'wt-block');
+        sBlock.append(node('h4', '', '逐句拆解与语法要点'));
+        for (const s of tr.sentences) {
+          const card = node('div', 'wt-sent-card');
+          card.append(node('div', 'sent-zh', s.zh), node('div', 'sent-note', s.note));
+          sBlock.append(card);
+        }
+        refSheet.append(sBlock);
+      }
+      parent.append(sheet, refSheet);
+    } else {
+      parent.append(sheet);
+    }
+  }
+
+  function renderListening(parent, audioSlot, tabs, banner) {
+    const ds = currentDataset();
+    const { data: lis, sharedFrom } = getListeningData(selected);
+    if (sharedFrom) {
+      banner.hidden = false;
+      banner.textContent = '说明：本套' + ds.name + '听力官方与 ' + label(sharedFrom) + ' 同卷，已直接内置对应音频、原文与解析。';
+    } else {
+      banner.hidden = true;
+    }
+
+    if (!lis) {
+      $('reader-tools').hidden = true;
+      parent.append(node('p', 'dialog-tip', '本套卷暂无听力数据。'));
+      return;
+    }
+
+    $('reader-tools').hidden = false;
+    $('layout-options').hidden = !showListenScript;
+
+    // Sub-tabs: All / Section A / Section B / Section C
+    const filters = [
+      ['all', '全部 25 题'],
+      ['a', 'Section A'],
+      ['b', 'Section B'],
+      ['c', 'Section C']
+    ];
+    for (const [fid, fname] of filters) {
+      const b = button(fname);
+      b.dataset.listenFilter = fid;
+      b.setAttribute('aria-pressed', String(listenFilter === fid));
+      tabs.append(b);
+    }
+
+    // Build Sticky Audio Player
+    const player = node('section', 'audio-player');
+    player.setAttribute('aria-label', '听力音频播放器');
+    const mainRow = node('div', 'audio-main');
+    const playBtn = button('', 'audio-play-btn');
+    playBtn.id = 'audio-play-btn';
+    playBtn.addEventListener('click', togglePlay);
+
+    const trackArea = node('div', 'audio-track-area');
+    const titleRow = node('div', 'audio-title-row');
+    titleRow.append(
+      node('span', 'audio-title', ds.code + ' 听力真题原声录音'),
+      (() => { const t = node('span', 'audio-time', '00:00 / 00:00'); t.id = 'audio-time'; return t; })()
+    );
+    const slider = node('input', 'audio-slider');
+    slider.type = 'range';
+    slider.id = 'audio-slider';
+    slider.min = '0';
+    slider.max = '100';
+    slider.value = '0';
+    slider.step = '200';
+    slider.setAttribute('aria-label', '听力播放进度条');
+    slider.addEventListener('input', () => {
+      audioState.scrubbing = true;
+      const v = Number(slider.value);
+      const dur = audioState.durationMs || 1;
+      slider.style.setProperty('--pct', Math.min(100, (v / dur) * 100).toFixed(2) + '%');
+      const timeEl = $('audio-time');
+      if (timeEl) timeEl.textContent = fmtTime(v / 1000) + ' / ' + fmtTime(dur / 1000);
+    });
+    const finishScrub = () => {
+      if (!audioState.scrubbing) return;
+      audioState.scrubbing = false;
+      seekAudioMs(Number(slider.value));
+    };
+    slider.addEventListener('change', finishScrub);
+    slider.addEventListener('pointerup', finishScrub);
+    slider.addEventListener('touchend', finishScrub);
+    trackArea.append(titleRow, slider);
+    mainRow.append(playBtn, trackArea);
+
+    const ctrlRow = node('div', 'audio-controls-row');
+    const leftCtrls = node('div', 'audio-ctrl-group');
+    const back5 = button('-5s', 'audio-chip');
+    back5.addEventListener('click', () => seekAudioMs(audioState.positionMs - 5000));
+    const fwd5 = button('+5s', 'audio-chip');
+    fwd5.addEventListener('click', () => seekAudioMs(audioState.positionMs + 5000));
+    const spdBtn = button('1x 倍速', 'audio-chip');
+    spdBtn.id = 'audio-speed-btn';
+    spdBtn.addEventListener('click', cycleSpeed);
+    leftCtrls.append(back5, fwd5, spdBtn);
+
+    const scriptBtn = button(showListenScript ? '隐藏听力原文' : '显示双语原文', 'audio-chip' + (showListenScript ? ' is-on' : ''));
+    scriptBtn.addEventListener('click', () => {
+      showListenScript = !showListenScript;
+      renderReader();
+    });
+    ctrlRow.append(leftCtrls, scriptBtn);
+    player.append(mainRow, ctrlRow);
+    audioSlot.append(player);
+
+    if (lis.audio) {
+      loadAudioTrack(lis.audio);
+    }
+
+    // Header actions for listening answers
+    const qHead = node('div', 'questions-head');
+    const actions = node('div', 'questions-actions');
+    const clearBtn = button('清空听力作答', 'btn small-btn');
+    clearBtn.id = 'clear-listen-answers';
+    const ansToggle = button(showingAnswers ? '隐藏答案与解析' : '核对听力答案', 'btn primary');
+    ansToggle.id = 'listen-answer-toggle';
+    actions.append(clearBtn, ansToggle);
+    qHead.append(node('h3', '', '听力题目（1–25 题）'), actions);
+    const scoreEl = node('p', 'score');
+    scoreEl.id = 'score';
+    scoreEl.hidden = !showingAnswers;
+    parent.append(qHead, scoreEl);
+
+    const secs = (lis.sections || []).filter((s) => listenFilter === 'all' || s.id === listenFilter);
+    for (const sec of secs) {
+      for (const unit of sec.units || []) {
+        const sheet = node('article', 'sheet listen-unit');
+        const uHead = node('div', 'listen-unit-head');
+        uHead.append(
+          node('strong', '', sec.label + ' · ' + unit.title),
+          node('span', 'listen-unit-sub', unit.heading || '')
+        );
+        sheet.append(uHead);
+
+        if (showListenScript && unit.lines && unit.lines.length) {
+          const scriptBox = node('div', 'listen-script');
+          scriptBox.append(columnLabels());
+          for (const [i, ln] of unit.lines.entries()) {
+            scriptBox.append(pair(ln.en, ln.zh, String(i + 1)));
+          }
+          sheet.append(scriptBox);
+        }
+
+        const qWrap = node('div', 'listen-q-wrap');
+        for (const q of unit.questions || []) {
+          const card = node('section', 'question');
+          card.id = 'q-' + q.number;
+          if (showingAnswers || showListenScript) {
+            if (q.en || q.zh) {
+              const stemBar = node('div', 'listen-stem-bar');
+              const enS = node('div', 'en-stem');
+              enS.lang = 'en';
+              enS.append(node('span', 'marker', q.number + '.'));
+              addWords(enS, q.en || '');
+              stemBar.append(enS);
+              if (q.zh) stemBar.append(node('div', 'zh-stem', q.zh));
+              card.append(stemBar);
+            }
+          } else {
+            const qh = node('div', 'simple-head');
+            qh.append(node('h4', '', '第 ' + q.number + ' 题'));
+            card.append(qh);
+          }
+
+          const savedVal = getSavedAnswer(q.number);
+          const options = node('div', 'q-options');
+          for (const opt of q.options || []) {
+            const showZhOpt = showingAnswers || showListenScript;
+            const row = pair(opt.en, showZhOpt ? (opt.zh || '') : '');
+            if (!showZhOpt) row.lastElementChild.hidden = true;
+            const toggle = node('label', 'option-toggle');
+            const radio = node('input');
+            radio.type = 'radio';
+            radio.name = 'answer-' + q.number;
+            radio.value = opt.letter;
+            radio.dataset.answer = String(q.number);
+            radio.checked = savedVal === opt.letter;
+            toggle.append(radio, opt.letter + '.');
+            row.firstElementChild.prepend(toggle);
+            if (showZhOpt) row.lastElementChild.prepend(node('span', 'marker', opt.letter + '.'));
+            options.append(row);
+          }
+          card.append(options);
+
+          const note = node('p', 'q-note');
+          note.id = 'note-' + q.number;
+          note.hidden = !showingAnswers;
+          card.append(note);
+          qWrap.append(card);
+        }
+        sheet.append(qWrap);
+        parent.append(sheet);
+      }
+    }
+    if (showingAnswers) updateListeningAnswers(lis);
+  }
+
+  function updateListeningAnswers(lis) {
+    const score = $('score');
+    if (!score || !lis) return;
+    score.hidden = !showingAnswers;
+    let correct = 0, answered = 0, total = 0;
+    for (const sec of lis.sections || []) {
+      for (const unit of sec.units || []) {
+        for (const q of unit.questions || []) {
+          total++;
+          const chosen = getSavedAnswer(q.number);
+          if (chosen) answered++;
+          if (chosen === q.key) correct++;
+          const note = $('note-' + q.number);
+          if (!note) continue;
+          note.hidden = !showingAnswers;
+          if (!showingAnswers) continue;
+          note.dataset.wrong = String(Boolean(chosen) && chosen !== q.key);
+          let prefix = '参考答案 ' + q.key;
+          if (chosen) prefix += chosen === q.key ? ' ✓' : '（你的选择：' + chosen + '）';
+          note.textContent = prefix + (q.note ? '\n' + q.note : '');
+        }
+      }
+    }
+    score.textContent = answered
+      ? '答对 ' + correct + ' / ' + answered + ' 道已答题 · 共 ' + total + ' 题'
+      : '已显示本套听力参考答案（共 ' + total + ' 题）。';
+  }
+
+  function renderReading(parent, tabs, banner) {
+    const ds = currentDataset();
     const entry = getPaperEntry(selected);
-    const sections = getExamSections(selected);
+    const sections = getReadingSections(selected);
     if (!sections || !sections.length) {
       banner.hidden = true;
+      $('reader-tools').hidden = true;
       parent.append(node('p', 'dialog-tip', '该套卷暂未加载。'));
       return;
     }
@@ -390,9 +979,8 @@
     }
 
     $('reader-tools').hidden = false;
-    if (!sections.some((p) => p.id === selectedPart)) {
-      selectedPart = sections[0].id;
-    }
+    $('layout-options').hidden = false;
+    if (!sections.some((p) => p.id === selectedPart)) selectedPart = sections[0].id;
 
     for (const part of sections) {
       const toggle = button(part.label);
@@ -408,9 +996,7 @@
       node('p', 'kicker', ds.code + ' · ' + section.part + ' · ' + section.range + ' 题'),
       node('h3', '', section.title)
     );
-    if (section.sharedNote) {
-      heading.append(node('p', 'sheet-shared-note', section.sharedNote));
-    }
+    if (section.sharedNote) heading.append(node('p', 'sheet-shared-note', section.sharedNote));
     sheet.append(heading);
 
     if (section.directionEn) {
@@ -429,6 +1015,7 @@
     }
     if (section.bank) sheet.append(renderBank(section.bank));
     parent.append(sheet, renderQuestions(section));
+    if (showingAnswers) updateReadingAnswers();
   }
 
   function renderBank(bank) {
@@ -472,8 +1059,7 @@
     score.setAttribute('aria-live', 'polite');
 
     const list = node('div', 'question-list');
-    const paraCount = section.paragraphs.length;
-    const paraLetters = Array.from({ length: paraCount }, (_, i) => String.fromCharCode(65 + i));
+    const paraLetters = Array.from({ length: section.paragraphs.length }, (_, i) => String.fromCharCode(65 + i));
 
     for (const q of section.questions) {
       const card = node('section', 'question');
@@ -497,7 +1083,6 @@
           radio.value = opt.letter;
           radio.dataset.answer = String(q.number);
           radio.checked = savedVal === opt.letter;
-          radio.setAttribute('aria-label', '第 ' + q.number + ' 题选 ' + opt.letter);
           toggle.append(radio, opt.letter + '.');
           row.firstElementChild.prepend(toggle);
           row.lastElementChild.prepend(node('span', 'marker', opt.letter + '.'));
@@ -545,19 +1130,22 @@
     });
   }
 
-  function updateAnswers() {
-    const sections = getExamSections(selected);
+  function updateReadingAnswers() {
+    const sections = getReadingSections(selected);
     const section = sections && sections.find((p) => p.id === selectedPart);
     if (!section) return;
     const toggle = $('answer-toggle');
-    toggle.textContent = showingAnswers ? '隐藏答案' : '核对答案';
-    toggle.setAttribute('aria-expanded', String(showingAnswers));
+    if (toggle) {
+      toggle.textContent = showingAnswers ? '隐藏答案' : '核对答案';
+      toggle.setAttribute('aria-expanded', String(showingAnswers));
+    }
     const score = $('score');
+    if (!score) return;
     score.hidden = !showingAnswers;
-    let correct = 0;
-    let answered = 0;
+    let correct = 0, answered = 0;
     for (const q of section.questions) {
       const note = $('note-' + q.number);
+      if (!note) continue;
       note.hidden = !showingAnswers;
       const chosen = getSavedAnswer(q.number);
       if (chosen) answered++;
@@ -569,9 +1157,7 @@
         const item = section.bank.find((b) => b.letter === q.key);
         if (item) prefix += ') ' + item.en;
       }
-      if (chosen) {
-        prefix += chosen === q.key ? ' ✓' : '（你的选择：' + chosen + '）';
-      }
+      if (chosen) prefix += chosen === q.key ? ' ✓' : '（你的选择：' + chosen + '）';
       note.textContent = prefix + (q.note ? '\n' + q.note : '');
     }
     score.textContent = answered
@@ -579,14 +1165,16 @@
       : '已显示本节参考答案（共 ' + section.questions.length + ' 题）。';
   }
 
+  // ==================== Offline Dictionary ====================
   function lookup(key) {
     const ds = currentDataset();
-    const entry = getPaperEntry(selected);
-    const effectiveKey = entry && entry.sharedWith ? entry.sharedWith : selected;
-    const paperGloss = ds.glosses[effectiveKey] && ds.glosses[effectiveKey][selectedPart];
-    const contextMeaning = getWord(paperGloss, key);
-    if (contextMeaning) return { meaning: contextMeaning, detail: '本篇语境' };
-
+    if (mainPart === 'reading') {
+      const entry = getPaperEntry(selected);
+      const eff = entry && entry.sharedWith ? entry.sharedWith : selected;
+      const paperGloss = ds.glosses[eff] && ds.glosses[eff][selectedPart];
+      const ctx = getWord(paperGloss, key);
+      if (ctx) return { meaning: ctx, detail: '本篇语境' };
+    }
     const clean = key.replace(/'s$/, '');
     const direct = getWord(dictionary, key);
     if (direct) return { meaning: direct, detail: '离线词典' };
@@ -627,9 +1215,7 @@
       const m = getWord(dictionary, c);
       if (m) return { meaning: m, detail: '参考词形 · ' + c };
       const a = getWord(aliases, c);
-      if (a && getWord(dictionary, a)) {
-        return { meaning: getWord(dictionary, a), detail: '参考词形 · ' + a };
-      }
+      if (a && getWord(dictionary, a)) return { meaning: getWord(dictionary, a), detail: '参考词形 · ' + a };
     }
     return { meaning: '离线词典暂未收录该专有名词或生僻词形。', detail: '未收录', missing: true };
   }
@@ -643,31 +1229,18 @@
   }
 
   function positionWord() {
-    if (!selectedWord) return;
-    if (window.innerWidth <= 820) return;
+    if (!selectedWord || window.innerWidth <= 820) return;
     const anchor = selectedWord.anchor.getBoundingClientRect();
-    if (anchor.bottom < 0 || anchor.top > innerHeight) {
-      closeWord();
-      return;
-    }
+    if (anchor.bottom < 0 || anchor.top > innerHeight) { closeWord(); return; }
     const pop = $('word-pop');
     const x = Math.max(10, Math.min(anchor.left, innerWidth - pop.offsetWidth - 10));
     const below = anchor.bottom + 8;
-    const y = Math.max(
-      8,
-      Math.min(
-        below + pop.offsetHeight > innerHeight ? anchor.top - pop.offsetHeight - 8 : below,
-        innerHeight - pop.offsetHeight - 8
-      )
-    );
+    const y = Math.max(8, Math.min(below + pop.offsetHeight > innerHeight ? anchor.top - pop.offsetHeight - 8 : below, innerHeight - pop.offsetHeight - 8));
     Object.assign(pop.style, { left: x + 'px', top: y + 'px', bottom: 'auto' });
   }
 
   function openWord(anchor) {
-    if (selectedWord && selectedWord.anchor === anchor) {
-      closeWord();
-      return;
-    }
+    if (selectedWord && selectedWord.anchor === anchor) { closeWord(); return; }
     closeWord();
     const word = anchor.dataset.word;
     const result = lookup(word);
@@ -705,32 +1278,20 @@
   }
 
   function splitParagraphs(value) {
-    return value
-      .trim()
-      .split(/\n[^\S\n]*\n+/)
-      .map((p) => p.trim().replace(/\s*\n\s*/g, ' '))
-      .filter(Boolean);
+    return value.trim().split(/\n[^\S\n]*\n+/).map((p) => p.trim().replace(/\s*\n\s*/g, ' ')).filter(Boolean);
   }
 
   window.__handleAndroidBack = function () {
     for (const id of ['donate-dialog', 'settings-dialog', 'import-dialog', 'saved-dialog']) {
       const dlg = $(id);
-      if (dlg && dlg.open) {
-        dlg.close();
-        return true;
-      }
+      if (dlg && dlg.open) { dlg.close(); return true; }
     }
-    if (selectedWord) {
-      closeWord();
-      return true;
-    }
-    if ($('sidebar').classList.contains('open')) {
-      openDrawer(false);
-      return true;
-    }
+    if (selectedWord) { closeWord(); return true; }
+    if ($('sidebar').classList.contains('open')) { openDrawer(false); return true; }
     return false;
   };
 
+  // ==================== Events ====================
   document.addEventListener('click', (event) => {
     const target = event.target;
     const word = target.closest('.word');
@@ -739,6 +1300,24 @@
 
     const modeOpt = target.closest('[data-mode-choice]');
     if (modeOpt) setMode(modeOpt.dataset.modeChoice);
+
+    const mpBtn = target.closest('[data-main-part]');
+    if (mpBtn) {
+      const next = mpBtn.dataset.mainPart;
+      if (next !== mainPart) {
+        mainPart = next;
+        showingAnswers = false;
+        remember('mainPart', mainPart);
+        closeWord();
+        renderReader();
+      }
+    }
+
+    const lfBtn = target.closest('[data-listen-filter]');
+    if (lfBtn) {
+      listenFilter = lfBtn.dataset.listenFilter;
+      renderReader();
+    }
 
     const layoutOpt = target.closest('[data-layout-choice]');
     if (layoutOpt) setLayout(layoutOpt.dataset.layoutChoice);
@@ -772,11 +1351,14 @@
 
     if (target.id === 'answer-toggle') {
       showingAnswers = !showingAnswers;
-      updateAnswers();
+      updateReadingAnswers();
     }
-
+    if (target.id === 'listen-answer-toggle') {
+      showingAnswers = !showingAnswers;
+      renderReader();
+    }
     if (target.id === 'clear-section-answers') {
-      const sections = getExamSections(selected);
+      const sections = getReadingSections(selected);
       const section = sections && sections.find((p) => p.id === selectedPart);
       if (section) {
         for (const q of section.questions) {
@@ -788,16 +1370,19 @@
         renderReader();
       }
     }
+    if (target.id === 'clear-listen-answers') {
+      for (let qn = 1; qn <= 25; qn++) delete selections[answerKey(qn)];
+      remember('answers', selections);
+      showingAnswers = false;
+      renderReader();
+    }
 
     const close = target.closest('[data-close]');
     if (close) $(close.dataset.close).close();
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      closeWord(true);
-      openDrawer(false);
-    }
+    if (event.key === 'Escape') { closeWord(true); openDrawer(false); }
   });
 
   document.addEventListener('change', (event) => {
@@ -806,10 +1391,14 @@
     if (field.value) selections[answerKey(field.dataset.answer)] = field.value;
     else delete selections[answerKey(field.dataset.answer)];
     remember('answers', selections);
-    const sections = getExamSections(selected);
-    const section = sections && sections.find((p) => p.id === selectedPart);
-    refreshBlanksAndBank(section);
-    if (showingAnswers) updateAnswers();
+    if (mainPart === 'reading') {
+      const sections = getReadingSections(selected);
+      const section = sections && sections.find((p) => p.id === selectedPart);
+      refreshBlanksAndBank(section);
+      if (showingAnswers) updateReadingAnswers();
+    } else if (mainPart === 'listening' && showingAnswers) {
+      updateListeningAnswers(getListeningData(selected).data);
+    }
   });
 
   window.addEventListener('scroll', positionWord, { passive: true });
@@ -826,7 +1415,6 @@
     }
     $('save-word').textContent = '已加入生词本 ✓';
   });
-
   $('saved-list').addEventListener('click', (event) => {
     const remove = event.target.closest('[data-remove]');
     if (!remove) return;
@@ -834,23 +1422,13 @@
     remember('saved', saved);
     updateSaved();
   });
+  $('clear-saved').addEventListener('click', () => { saved = []; remember('saved', saved); updateSaved(); });
 
-  $('clear-saved').addEventListener('click', () => {
-    saved = [];
-    remember('saved', saved);
-    updateSaved();
-  });
-
-  $('catalog-toggle').addEventListener('click', () => {
-    openDrawer(!$('sidebar').classList.contains('open'));
-  });
+  $('catalog-toggle').addEventListener('click', () => openDrawer(!$('sidebar').classList.contains('open')));
   $('close-sidebar').addEventListener('click', () => openDrawer(false));
   $('drawer-backdrop').addEventListener('click', () => openDrawer(false));
 
-  $('quick-mode-toggle').addEventListener('click', () => {
-    setMode(mode === 'cet6' ? 'cet4' : 'cet6');
-  });
-
+  $('quick-mode-toggle').addEventListener('click', () => setMode(mode === 'cet6' ? 'cet4' : 'cet6'));
   $('prev-paper').addEventListener('click', () => {
     const cat = currentCatalog();
     const idx = cat.findIndex((e) => e.key === selected);
@@ -864,18 +1442,9 @@
 
   $('open-saved').addEventListener('click', () => $('saved-dialog').showModal());
   $('open-settings').addEventListener('click', () => $('settings-dialog').showModal());
-  $('open-donate').addEventListener('click', () => {
-    $('settings-dialog').close();
-    $('donate-dialog').showModal();
-  });
-  $('open-import').addEventListener('click', () => {
-    openDrawer(false);
-    $('import-dialog').showModal();
-  });
-  $('settings-open-import').addEventListener('click', () => {
-    $('settings-dialog').close();
-    $('import-dialog').showModal();
-  });
+  $('open-donate').addEventListener('click', () => { $('settings-dialog').close(); $('donate-dialog').showModal(); });
+  $('open-import').addEventListener('click', () => { openDrawer(false); $('import-dialog').showModal(); });
+  $('settings-open-import').addEventListener('click', () => { $('settings-dialog').close(); $('import-dialog').showModal(); });
 
   $('import-form').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -888,11 +1457,7 @@
       error.textContent = '请填写标题并核对段数。当前英文 ' + english.length + ' 段，中文 ' + chinese.length + ' 段。';
       return;
     }
-    const article = {
-      key: 'import-' + Date.now(),
-      title,
-      paragraphs: english.map((en, i) => ({ en, zh: chinese[i] }))
-    };
+    const article = { key: 'import-' + Date.now(), title, paragraphs: english.map((en, i) => ({ en, zh: chinese[i] })) };
     const next = [article, ...imported];
     if (!remember('imported', next)) {
       error.hidden = false;
